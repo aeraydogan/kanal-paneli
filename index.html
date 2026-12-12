@@ -503,6 +503,7 @@ function connect(channelId){
       setToken(channelId, resp.access_token, +resp.expires_in || 3600);
       const d = lastData[channelId];
       if (d){ await loadAnalytics(d); renderCard(d); }
+      renderSummary(settings.channels.map(c=>lastData[c.id]||null));   // özet kutuları da güncellensin
       alertBanner("");
       document.getElementById("banner").innerHTML = `<div class="banner" style="color:var(--good);border-color:rgba(62,207,142,.4);background:rgba(62,207,142,.08)">✓ "${esc(want)}" Analytics'e bağlandı.</div>`;
     },
@@ -602,12 +603,19 @@ function renderSummary(list){
   const totalViews = ok.reduce((a,d)=>a+(+d.ch.statistics.viewCount||0),0);
   // bağlı kanalların son videolarındaki ortalama izlenme yüzdesi
   const engN = k => ok.map(d=>d.analytics?.[k]?.avgPct).filter(x=>x!=null && !isNaN(x)).length;
+  const conN = ok.filter(d=>getToken(d.id)).length;   // Analytics'e bağlı kanal sayısı
+  const engSub = k => {
+    const n = engN(k);
+    if (!conN) return "Analytics'e bağlı kanal yok";
+    if (!n) return `${conN}/${ok.length} kanal bağlı · YouTube verisi bekleniyor (24–48 sa)`;
+    return `${n} kanalın son videosundan · ${conN}/${ok.length} kanal bağlı`;
+  };
   const eng = k => { const v = ok.map(d=>d.analytics?.[k]?.avgPct).filter(x=>x!=null && !isNaN(x)); return v.length ? v.reduce((a,x)=>a+ +x,0)/v.length : null; };
   document.getElementById("summary").innerHTML = `
     <div class="tile"><div class="k">Toplam abone (${ok.length} kanal)</div><div class="v">${num(totalSubs)}</div></div>
     <div class="tile"><div class="k">Toplam izlenme</div><div class="v">${cf.format(totalViews)}</div></div>
-    <div class="tile"><div class="k">Son uzun videolar · ort. izlenme yüzdesi</div><div class="v" style="color:var(--long)">${pct(eng("long"))}</div><div class="k">${engN("long")} bağlı kanaldan</div></div>
-    <div class="tile"><div class="k">Son Short'lar · ort. izlenme yüzdesi</div><div class="v" style="color:var(--short)">${pct(eng("short"))}</div><div class="k">${engN("short")} bağlı kanaldan</div></div>`;
+    <div class="tile"><div class="k">Son uzun videolar · ort. izlenme yüzdesi</div><div class="v" style="color:var(--long)">${pct(eng("long"))}</div><div class="k">${engSub("long")}</div></div>
+    <div class="tile"><div class="k">Son Short'lar · ort. izlenme yüzdesi</div><div class="v" style="color:var(--short)">${pct(eng("short"))}</div><div class="k">${engSub("short")}</div></div>`;
 }
 
 async function refreshAll(fromUser){
