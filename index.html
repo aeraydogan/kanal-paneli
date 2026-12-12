@@ -3,6 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Güvenlik: sayfa yalnızca Google (YouTube) ve GitHub sunucularıyla konuşabilir; başka hiçbir yere veri gönderemez. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: https://*.ytimg.com https://*.ggpht.com https://*.googleusercontent.com; connect-src 'self' https://www.googleapis.com https://youtubeanalytics.googleapis.com https://oauth2.googleapis.com https://accounts.google.com https://api.github.com https://aeraydogan.github.io; frame-src https://accounts.google.com; form-action 'none'; base-uri 'none'; object-src 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta name="robots" content="noindex, nofollow">
 <title>Kanal Paneli</title>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <style>
@@ -62,6 +66,11 @@ main{max-width:1400px;margin:0 auto;padding:20px}
 .eng-n{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
 .eng-l{color:var(--muted);font-size:11px}
 .eng-foot{color:var(--muted);font-size:11px;margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
+.lock{grid-column:1/-1;max-width:440px;margin:40px auto;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:28px 22px}
+.lock h2{margin:6px 0 6px;font-size:18px}
+.lock p{color:var(--muted);margin:0 0 16px}
+.lock-i{font-size:34px}
+.lock .err{margin-top:12px}
 .eng-empty{color:var(--muted);font-size:12px;display:flex;gap:8px;align-items:center;justify-content:space-between}
 .m{background:var(--panel2);border-radius:8px;padding:8px 10px}
 .m .k{color:var(--muted);font-size:11px}
@@ -96,7 +105,8 @@ details.note summary{cursor:pointer}
     <div class="spacer"></div>
     <div class="stamp" id="stamp">Henüz yenilenmedi</div>
     <button onclick="openSettings()">⚙ Ayarlar</button>
-    <button class="primary" id="refreshBtn" onclick="refreshAll()">⟳ Yenile</button>
+    <button id="authBtn" hidden onclick="signOut()" title="Oturumu kapat">⎋ Çıkış</button>
+    <button class="primary" id="refreshBtn" onclick="refreshAll(true)">⟳ Yenile</button>
   </div>
 </header>
 
@@ -111,11 +121,11 @@ details.note summary{cursor:pointer}
     <h2>Ayarlar</h2>
     <p class="hint">Kaydettiğinizde ayarlar GitHub'daki <b>config.json</b> dosyasına yazılır ve paneli açtığınız her cihazda otomatik yüklenir.</p>
 
-    <label>YouTube Data API anahtarı (zorunlu)</label>
-    <input id="apiKey" placeholder="AIza..." autocomplete="off">
-
-    <label>OAuth İstemci Kimliği (isteğe bağlı — "Kazanılan abone" için)</label>
-    <input id="clientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
+    <label>OAuth İstemci Kimliği (zorunlu)</label>
+    <div style="display:flex;gap:6px">
+      <input id="clientId" type="password" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
+      <button type="button" class="small" onclick="const i=document.getElementById('clientId');i.type=i.type==='password'?'text':'password'">Göster</button>
+    </div>
 
     <div class="sect">Kanallar</div>
     <div id="chanInputs"></div>
@@ -163,9 +173,12 @@ const GH_TOKEN_KEY = "ytdash.ghtoken";
 function loadSettings(){
   try{
     const s = JSON.parse(localStorage.getItem(LS_KEY));
-    if (s && Array.isArray(s.channels)) return s;
+    if (s && Array.isArray(s.channels)){
+      if ("apiKey" in s){ delete s.apiKey; localStorage.setItem(LS_KEY, JSON.stringify(s)); } // eski sürümden kalan anahtarı sil
+      return s;
+    }
   }catch(e){}
-  return { apiKey:"", clientId:"", savedAt:0, channels: DEFAULT_CHANNELS.map(c=>({...c})) };
+  return { clientId:"", savedAt:0, channels: DEFAULT_CHANNELS.map(c=>({...c})) };
 }
 function persist(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(settings)); }catch(e){} }
 
@@ -180,7 +193,6 @@ async function loadRemoteConfig(){
     const c = await r.json();
     if ((c.savedAt||0) < (settings.savedAt||0)) return;
     settings = {
-      apiKey: c.k ? unb64(c.k) : "",
       clientId: c.clientId || "",
       savedAt: c.savedAt || 0,
       channels: Array.isArray(c.channels) && c.channels.length ? c.channels : settings.channels
@@ -200,9 +212,8 @@ async function pushConfig(token){
   if (g.ok) sha = (await g.json()).sha;
   else if (g.status !== 404) throw new Error(g.status===401 ? "GitHub anahtarı geçersiz." : "GitHub okuma hatası ("+g.status+")");
   const cfg = {
+    // Burada gizli bilgi yok: İstemci Kimliği Google'a göre gizli değildir, kanal adları zaten herkese açıktır.
     savedAt: settings.savedAt,
-    // Not: k şifreleme değildir; anahtarı Google Cloud'da web sitesi kısıtlamasıyla koruyun.
-    k: settings.apiKey ? b64(settings.apiKey) : "",
     clientId: settings.clientId,
     channels: settings.channels.map(c=>({label:c.label, ref:c.ref, id:c.id||null}))
   };
@@ -228,8 +239,10 @@ function setToken(channelId, token, expiresIn){
 /* ---------- settings dialog ---------- */
 let draft = [];
 function openSettings(){
-  document.getElementById("apiKey").value = settings.apiKey || "";
+  // İlk kurulum dışında ayarlar sadece giriş yapmış kişiye açılır
+  if (settings.clientId && !mainToken()){ showLock("Ayarları görmek için önce giriş yapın."); return; }
   document.getElementById("clientId").value = settings.clientId || "";
+  document.getElementById("clientId").type = "password";
   const tok = getGhToken();
   document.getElementById("ghToken").value = tok;
   document.getElementById("ghState").innerHTML = tok ? '<span style="color:var(--good)">● bu cihazda kayıtlı</span>' : "";
@@ -264,7 +277,6 @@ async function saveSettings(ev){
     id: c.ref===c.origRef ? (c.id||null) : null   // handle değiştiyse kanal yeniden bulunur
   }));
   settings = {
-    apiKey: document.getElementById("apiKey").value.trim(),
     clientId: document.getElementById("clientId").value.trim(),
     savedAt: Date.now(),
     channels
@@ -305,10 +317,13 @@ function ago(iso){
 function fmtDate(iso){ return new Date(iso).toLocaleDateString("tr-TR",{day:"numeric",month:"long",year:"numeric"}); }
 function isoDur(s){ const m=/P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(s||""); if(!m) return 0; return (+m[1]||0)*86400+(+m[2]||0)*3600+(+m[3]||0)*60+(+m[4]||0); }
 
+// Tüm YouTube istekleri API anahtarı olmadan, sizin Google oturumunuzla yapılır.
 async function yt(path, params){
+  const tok = mainToken();
+  if (!tok) throw new Error("Oturum süresi doldu — Yenile'ye basın.");
   const u = new URL(API+path);
-  Object.entries({...params, key: settings.apiKey}).forEach(([k,v])=>u.searchParams.set(k,v));
-  const r = await fetch(u);
+  Object.entries(params).forEach(([k,v])=>u.searchParams.set(k,v));
+  const r = await fetch(u, {headers:{Authorization:"Bearer "+tok}});
   const j = await r.json();
   if (!r.ok) throw new Error(j.error?.message || ("HTTP "+r.status));
   return j;
@@ -396,10 +411,77 @@ async function loadAnalytics(data){
   }
 }
 
-/* ---------- OAuth (her kanal için ayrı) ---------- */
+/* ---------- Ana oturum: paneli sadece kanal sahibi görebilir ---------- */
+const MAIN_KEY = "ytdash.main";
+function mainToken(){
+  try{
+    const t = JSON.parse(sessionStorage.getItem(MAIN_KEY));
+    if (t && t.exp > Date.now()+30000) return t.token;
+  }catch(e){}
+  return null;
+}
+function clearSession(){
+  try{ Object.keys(sessionStorage).filter(k=>k.startsWith("ytdash.")).forEach(k=>sessionStorage.removeItem(k)); }catch(e){}
+}
+function signOut(){
+  const t = mainToken();
+  clearSession();
+  if (t && window.google?.accounts?.oauth2) google.accounts.oauth2.revoke(t, ()=>{});
+  lastData = {};
+  showLock("Oturum kapatıldı.");
+}
+// Google ile giriş. Giriş yapan kanal, panelde kayıtlı kanallardan biri değilse reddedilir.
+function signIn(prompt){
+  return new Promise((resolve, reject)=>{
+    if (!settings.clientId) return reject(new Error("Önce Ayarlar'dan OAuth İstemci Kimliğini girin."));
+    if (!window.google?.accounts?.oauth2) return reject(new Error("Google girişi yüklenemedi. İnternet bağlantınızı kontrol edip sayfayı yeniden açın."));
+    const tc = google.accounts.oauth2.initTokenClient({
+      client_id: settings.clientId, scope: SCOPES, prompt,
+      callback: async (resp)=>{
+        if (resp.error) return reject(new Error("Giriş başarısız: "+resp.error));
+        const tok = resp.access_token, exp = +resp.expires_in || 3600;
+        try{
+          const r = await fetch(API+"channels?part=id&mine=true",{headers:{Authorization:"Bearer "+tok}});
+          const j = await r.json();
+          if (!r.ok) throw new Error(j.error?.message || "HTTP "+r.status);
+          const mine = (j.items||[]).map(i=>i.id);
+          sessionStorage.setItem(MAIN_KEY, JSON.stringify({token:tok, exp:Date.now()+exp*1000}));
+          const ids = [];
+          for (const c of settings.channels){ try{ ids.push(await resolveChannel(c)); }catch(e){} }
+          if (settings.channels.length && !mine.some(id=>ids.includes(id))){
+            clearSession(); google.accounts.oauth2.revoke(tok, ()=>{});
+            return reject(new Error("Bu Google hesabı/kanalı panelde kayıtlı kanallardan birine ait değil. Giriş yaparken kendi kanalınızı seçin."));
+          }
+          mine.forEach(id=>setToken(id, tok, exp)); // giriş yapılan kanalın Analytics verisi de otomatik gelir
+          resolve(tok);
+        }catch(e){ clearSession(); reject(e); }
+      },
+      error_callback: (err)=>reject(new Error(err?.type==="popup_closed" ? "Giriş penceresi kapatıldı."
+        : "Giriş penceresi açılamadı. Tarayıcının açılır pencere engelini kapatıp tekrar deneyin."))
+    });
+    tc.requestAccessToken();
+  });
+}
+function showLock(msg){
+  document.getElementById("authBtn").hidden = true;
+  document.getElementById("summary").innerHTML = "";
+  document.getElementById("stamp").textContent = "";
+  alertBanner("");
+  document.getElementById("grid").innerHTML = `<div class="lock">
+    <div class="lock-i">🔒</div><h2>Panel kilitli</h2>
+    <p>Verileri görmek için kanallarınızdan birine bağlı Google hesabıyla giriş yapın.</p>
+    <button class="primary" onclick="doSignIn('select_account')">Google ile giriş yap</button>
+    ${msg ? `<div class="err">${esc(msg)}</div>` : ""}</div>`;
+}
+async function doSignIn(prompt){
+  try{ await signIn(prompt); await refreshAll(); }
+  catch(e){ showLock(e.message); }
+}
+
+/* ---------- OAuth (her kanal için ayrı, Analytics) ---------- */
 function connect(channelId){
-  if (!settings.clientId){ alertBanner("Kazanılan abone için Ayarlar'a OAuth İstemci Kimliği girin (README'ye bakın)."); return; }
-  if (!window.google?.accounts?.oauth2){ alertBanner("Google girişi yüklenemedi. Sayfayı http://localhost üzerinden açtığınızdan emin olun."); return; }
+  if (!settings.clientId){ alertBanner("Ayarlar'a OAuth İstemci Kimliği girin."); return; }
+  if (!window.google?.accounts?.oauth2){ alertBanner("Google girişi yüklenemedi. Sayfayı yeniden açın."); return; }
   const tc = google.accounts.oauth2.initTokenClient({
     client_id: settings.clientId, scope: SCOPES, prompt: "select_account",
     callback: async (resp)=>{
@@ -514,12 +596,18 @@ function renderSummary(list){
     <div class="tile"><div class="k">Son Short'lar · ort. izlenme yüzdesi</div><div class="v" style="color:var(--short)">${pct(eng("short"))}</div><div class="k">${engN("short")} bağlı kanaldan</div></div>`;
 }
 
-async function refreshAll(){
+async function refreshAll(fromUser){
   alertBanner("");
-  if (!settings.apiKey){
-    alertBanner("Başlamak için Ayarlar'dan YouTube Data API anahtarınızı ve kanallarınızın @handle'larını girin.");
+  if (!settings.clientId){
+    alertBanner("Başlamak için Ayarlar'dan OAuth İstemci Kimliğini ve kanallarınızın @handle'larını girin.");
     openSettings(); return;
   }
+  if (!mainToken()){
+    // Yenile'ye basıldıysa oturumu sessizce tazele; açılışta ise kilit ekranı göster
+    if (fromUser !== true){ showLock(); return; }
+    try{ await signIn(""); }catch(e){ showLock(e.message); return; }
+  }
+  document.getElementById("authBtn").hidden = false;
   const btn = document.getElementById("refreshBtn");
   btn.disabled = true; btn.textContent = "Yenileniyor…";
   document.getElementById("grid").innerHTML = settings.channels.map(cardSkeleton).join("");
