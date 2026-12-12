@@ -1,10 +1,22 @@
 {
-  "savedAt": 0,
-  "k": "",
-  "clientId": "",
+  "savedAt": 1797117959091,
+  "k": "QUl6YVN5Q3QzVDVzVkFNVnJWNmg4bkFqSzFBQTB1ZjNFTGw4SS1B",
+  "clientId": "358192999671-j56l5lbhn8incgecedqsn3sep57jl778.apps.googleusercontent.com",
   "channels": [
-    { "label": "Spor Hikayeleri", "ref": "", "id": null },
-    { "label": "AgainstAllOdds", "ref": "", "id": null },
-    { "label": "Karagah Odası", "ref": "", "id": null }
+    {
+      "label": "Spor Hikayeleri",
+      "ref": "@LegendsBetweenTheLines",
+      "id": null
+    },
+    {
+      "label": "Karagah Odası",
+      "ref": "@HeadquartersDecisions",
+      "id": null
+    },
+    {
+      "label": "Against All Odds",
+      "ref": "@againsttheoddsclips",
+      "id": null
+    }
   ]
 }
