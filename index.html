@@ -405,8 +405,9 @@ async function loadAnalytics(data){
       const r = await fetch(u,{headers:{Authorization:"Bearer "+token}});
       const j = await r.json();
       if (!r.ok) throw new Error(j.error?.message || "HTTP "+r.status);
-      const row = j.rows?.[0] || [0,0,0,null,null];
-      data.analytics[kind] = {gained:row[1], lost:row[2], avgPct:row[3], avgDur:row[4]};
+      const row = j.rows?.[0];
+      // YouTube Analytics yeni videolar için veriyi 24-48 saat gecikmeyle verir
+      data.analytics[kind] = row ? {gained:row[1], lost:row[2], avgPct:row[3], avgDur:row[4]} : {noData:true};
     }catch(e){ data.analytics[kind] = {error:e.message}; }
   }
 }
@@ -487,19 +488,26 @@ function connect(channelId){
     callback: async (resp)=>{
       if (resp.error){ alertBanner("Giriş başarısız: "+resp.error); return; }
       // hangi kanal için yetki verildiğini doğrula
+      const want = lastData[channelId]?.ch?.snippet?.title || "bu kart";
       try{
-        const r = await fetch(API+"channels?part=id&mine=true",{headers:{Authorization:"Bearer "+resp.access_token}});
+        const r = await fetch(API+"channels?part=id,snippet&mine=true",{headers:{Authorization:"Bearer "+resp.access_token}});
         const j = await r.json();
-        const ids = (j.items||[]).map(i=>i.id);
-        if (!ids.includes(channelId)){
-          alertBanner("Seçilen Google hesabı/kanalı bu karta ait değil. Hesap seçerken doğru kanalı (marka hesabını) seçin.");
+        if (!r.ok) throw new Error(j.error?.message || "HTTP "+r.status);
+        const items = j.items||[];
+        if (!items.some(i=>i.id===channelId)){
+          const got = items.map(i=>i.snippet?.title).filter(Boolean).join(", ") || "kanalı olmayan bir hesap";
+          alertBanner(`Seçtiğiniz kanal "${got}", ama bu kart "${want}" kanalına ait. Bağlan'a tekrar basıp hesap/kanal listesinden "${want}" kanalını seçin.`);
           return;
         }
       }catch(e){ alertBanner("Kanal doğrulanamadı: "+e.message); return; }
       setToken(channelId, resp.access_token, +resp.expires_in || 3600);
       const d = lastData[channelId];
       if (d){ await loadAnalytics(d); renderCard(d); }
-    }
+      alertBanner("");
+      document.getElementById("banner").innerHTML = `<div class="banner" style="color:var(--good);border-color:rgba(62,207,142,.4);background:rgba(62,207,142,.08)">✓ "${esc(want)}" Analytics'e bağlandı.</div>`;
+    },
+    error_callback: (err)=>alertBanner(err?.type==="popup_closed" ? "Giriş penceresi kapatıldı, bağlantı yapılmadı."
+      : "Giriş penceresi açılamadı. Tarayıcının açılır pencere (pop-up) engelini bu site için kapatıp tekrar deneyin.")
   });
   tc.requestAccessToken();
 }
@@ -507,6 +515,7 @@ function connect(channelId){
 /* ---------- render ---------- */
 function alertBanner(msg){
   document.getElementById("banner").innerHTML = msg ? `<div class="banner">${esc(msg)}</div>` : "";
+  if (msg) window.scrollTo({top:0, behavior:"smooth"}); // telefonda mesaj görünsün
 }
 function cardSkeleton(c,i){
   return `<div class="card" id="card${i}"><div class="chead"><div><div class="name">${esc(c.label)}</div><div class="handle">yükleniyor…</div></div></div>
@@ -522,6 +531,7 @@ function videoBlock(v, kind, an, channelId){
   const th = v.snippet.thumbnails?.medium?.url || v.snippet.thumbnails?.default?.url || "";
   let subsCell;
   if (an && an.error) subsCell = `<div class="v" title="${esc(an.error)}">!</div><div class="sub">hata</div>`;
+  else if (an && an.noData) subsCell = `<div class="v">—</div><div class="sub">✓ bağlı · veri bekleniyor</div>`;
   else if (an) subsCell = `<div class="v good">+${num(an.gained)}</div><div class="sub">−${num(an.lost)} kayıp</div>`;
   else subsCell = `<div class="v">—</div><div class="sub"><button class="small" onclick="connect('${channelId}')">Bağlan</button></div>`;
 
@@ -537,6 +547,10 @@ function videoBlock(v, kind, an, channelId){
         <div style="text-align:right"><div class="eng-n">${p>=100?"döngü":pct(100-p).replace(/,(\d)\d$/,",$1")}</div><div class="eng-l">${p>=100?"tekrar izlenmiş":"İzlenmeyen kısım"}</div></div>
       </div>
       <div class="eng-foot">Ortalama izlenme süresi ${dur}</div>`;
+  } else if (an && (an.noData || an.avgPct==null) && !an.error){
+    const hrs = Math.round((Date.now()-new Date(v.snippet.publishedAt))/36e5);
+    engageBlock = `<div class="eng-empty"><span><span style="color:var(--good)">✓ Analytics bağlı.</span>
+      YouTube bu veriyi yayından 24–48 saat sonra paylaşıyor${hrs<48?` (video ${hrs} saat önce yayınlandı)`:""}. Daha sonra Yenile'ye basın.</span></div>`;
   } else if (an && an.error){
     engageBlock = `<div class="err">Analytics verisi alınamadı: ${esc(an.error)}</div>`;
   } else {
