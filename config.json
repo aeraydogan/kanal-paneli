@@ -1,0 +1,10 @@
+{
+  "savedAt": 0,
+  "k": "",
+  "clientId": "",
+  "channels": [
+    { "label": "Spor Hikayeleri", "ref": "", "id": null },
+    { "label": "AgainstAllOdds", "ref": "", "id": null },
+    { "label": "Karagah Odası", "ref": "", "id": null }
+  ]
+}

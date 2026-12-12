@@ -69,7 +69,10 @@ dialog::backdrop{background:rgba(0,0,0,.6)}
 .dlg p.hint{color:var(--muted);font-size:12px;margin:4px 0 14px}
 label{display:block;font-size:12px;color:var(--muted);margin:12px 0 4px}
 input{width:100%;font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:9px 10px}
-.row3{display:grid;grid-template-columns:1fr 1.4fr;gap:8px}
+.row3{display:grid;grid-template-columns:1fr 1.4fr auto;gap:8px;align-items:end}
+.row3 .del{padding:9px 12px;color:#ff8a8a}
+.sect{margin-top:18px;font-weight:650;font-size:13px}
+details.note summary{cursor:pointer}
 .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .note{background:var(--panel2);border-radius:10px;padding:10px 12px;color:var(--muted);font-size:12px;margin-top:14px}
 .banner{background:rgba(245,185,66,.1);border:1px solid rgba(245,185,66,.35);color:var(--warn);border-radius:10px;padding:10px 14px;margin-bottom:16px;font-size:13px}
@@ -94,9 +97,9 @@ input{width:100%;font:inherit;background:var(--bg);color:var(--text);border:1px 
 </main>
 
 <dialog id="settings">
-  <form class="dlg" method="dialog" onsubmit="saveSettings(event)">
+  <form class="dlg" onsubmit="saveSettings(event)">
     <h2>Ayarlar</h2>
-    <p class="hint">Bilgiler sadece bu tarayıcıda saklanır.</p>
+    <p class="hint">Kaydettiğinizde ayarlar GitHub'daki <b>config.json</b> dosyasına yazılır ve paneli açtığınız her cihazda otomatik yüklenir.</p>
 
     <label>YouTube Data API anahtarı (zorunlu)</label>
     <input id="apiKey" placeholder="AIza..." autocomplete="off">
@@ -104,11 +107,22 @@ input{width:100%;font:inherit;background:var(--bg);color:var(--text);border:1px 
     <label>OAuth İstemci Kimliği (isteğe bağlı — "Kazanılan abone" için)</label>
     <input id="clientId" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off">
 
+    <div class="sect">Kanallar</div>
     <div id="chanInputs"></div>
-
+    <button type="button" class="small" style="margin-top:10px" onclick="addChannelRow()">+ Kanal ekle</button>
     <div class="note">
       Kanal alanına <b>@kullaniciadi</b>, <b>UC...</b> ile başlayan kanal kimliği ya da kanal linki yazabilirsiniz.
     </div>
+
+    <details class="note" id="ghBox">
+      <summary><b>GitHub erişim anahtarı</b> — tüm cihazlara kaydetmek için gerekli <span id="ghState"></span></summary>
+      <input id="ghToken" type="password" placeholder="github_pat_..." autocomplete="off" style="margin-top:10px">
+      <label style="display:flex;gap:6px;align-items:center;color:var(--text)"><input type="checkbox" id="ghRemember" checked style="width:auto"> Bu cihazda hatırla</label>
+      <p style="margin:8px 0 0">Bu anahtar yalnızca ayarları <b>değiştirdiğiniz</b> cihazda bir kez gerekir; paneli sadece görüntüleyen cihazlarda gerekmez.
+      Nasıl alınır: <b>github.com → Settings → Developer settings → Fine-grained tokens → Generate new token</b> →
+      Repository access: <i>Only select repositories → kanal-paneli</i> → Permissions: <i>Contents → Read and write</i>.</p>
+    </details>
+    <div id="saveMsg" class="hint"></div>
     <div class="actions">
       <button type="button" onclick="document.getElementById('settings').close()">Vazgeç</button>
       <button class="primary" type="submit">Kaydet ve yenile</button>
@@ -131,14 +145,65 @@ let settings = loadSettings();
 let lastData = {};   // channelId -> data (for re-render after auth)
 
 /* ---------- storage ---------- */
+// Ortak ayarlar GitHub deposundaki config.json'da durur; her cihaz açılışta oradan okur.
+const REPO = "aeraydogan/kanal-paneli";
+const CONFIG_URL = "https://aeraydogan.github.io/kanal-paneli/config.json";
+const GH_TOKEN_KEY = "ytdash.ghtoken";
+
 function loadSettings(){
   try{
     const s = JSON.parse(localStorage.getItem(LS_KEY));
     if (s && Array.isArray(s.channels)) return s;
   }catch(e){}
-  return { apiKey:"", clientId:"", channels: DEFAULT_CHANNELS.map(c=>({...c})) };
+  return { apiKey:"", clientId:"", savedAt:0, channels: DEFAULT_CHANNELS.map(c=>({...c})) };
 }
 function persist(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(settings)); }catch(e){} }
+
+function b64(s){ let bin=""; new TextEncoder().encode(s).forEach(b=>bin+=String.fromCharCode(b)); return btoa(bin); }
+function unb64(s){ const bin=atob(s); return new TextDecoder().decode(Uint8Array.from(bin,c=>c.charCodeAt(0))); }
+
+// config.json'u okur; bu cihazdaki kayıttan daha yeniyse onu kullanır.
+async function loadRemoteConfig(){
+  try{
+    const r = await fetch(CONFIG_URL+"?t="+Date.now(), {cache:"no-store"});
+    if (!r.ok) return;
+    const c = await r.json();
+    if ((c.savedAt||0) < (settings.savedAt||0)) return;
+    settings = {
+      apiKey: c.k ? unb64(c.k) : "",
+      clientId: c.clientId || "",
+      savedAt: c.savedAt || 0,
+      channels: Array.isArray(c.channels) && c.channels.length ? c.channels : settings.channels
+    };
+    persist();
+  }catch(e){ /* çevrimdışı ya da yerel kopya: bu cihazdaki kayıtla devam */ }
+}
+
+function getGhToken(){ try{ return localStorage.getItem(GH_TOKEN_KEY) || ""; }catch(e){ return ""; } }
+
+// Ayarları GitHub'daki config.json'a yazar (Pages 1-2 dk içinde yayınlar).
+async function pushConfig(token){
+  const api = `https://api.github.com/repos/${REPO}/contents/config.json`;
+  const h = { Authorization:"Bearer "+token, Accept:"application/vnd.github+json" };
+  let sha;
+  const g = await fetch(api+"?ref=main", {headers:h, cache:"no-store"});
+  if (g.ok) sha = (await g.json()).sha;
+  else if (g.status !== 404) throw new Error(g.status===401 ? "GitHub anahtarı geçersiz." : "GitHub okuma hatası ("+g.status+")");
+  const cfg = {
+    savedAt: settings.savedAt,
+    // Not: k şifreleme değildir; anahtarı Google Cloud'da web sitesi kısıtlamasıyla koruyun.
+    k: settings.apiKey ? b64(settings.apiKey) : "",
+    clientId: settings.clientId,
+    channels: settings.channels.map(c=>({label:c.label, ref:c.ref, id:c.id||null}))
+  };
+  const r = await fetch(api, {method:"PUT", headers:h, body: JSON.stringify({
+    message: "Ayarlar güncellendi", branch:"main", sha, content: b64(JSON.stringify(cfg,null,2)+"\n")
+  })});
+  if (!r.ok){
+    const j = await r.json().catch(()=>({}));
+    throw new Error(r.status===403||r.status===404 ? "GitHub anahtarının kanal-paneli deposuna yazma (Contents: Read and write) izni yok." : (j.message||"GitHub yazma hatası ("+r.status+")"));
+  }
+}
 function getToken(channelId){
   try{
     const t = JSON.parse(sessionStorage.getItem("ytdash.tok."+channelId));
@@ -151,28 +216,68 @@ function setToken(channelId, token, expiresIn){
 }
 
 /* ---------- settings dialog ---------- */
+let draft = [];
 function openSettings(){
   document.getElementById("apiKey").value = settings.apiKey || "";
   document.getElementById("clientId").value = settings.clientId || "";
-  document.getElementById("chanInputs").innerHTML = settings.channels.map((c,i)=>`
+  const tok = getGhToken();
+  document.getElementById("ghToken").value = tok;
+  document.getElementById("ghState").innerHTML = tok ? '<span style="color:var(--good)">● bu cihazda kayıtlı</span>' : "";
+  document.getElementById("ghBox").open = !tok;
+  document.getElementById("saveMsg").textContent = "";
+  draft = settings.channels.map(c=>({...c, origRef:c.ref}));
+  renderChanInputs();
+  document.getElementById("settings").showModal();
+}
+function renderChanInputs(){
+  document.getElementById("chanInputs").innerHTML = draft.map((c,i)=>`
     <div class="row3">
       <div><label>Kanal ${i+1} adı</label><input id="cl${i}" value="${esc(c.label)}"></div>
       <div><label>@handle / kanal ID / link</label><input id="cr${i}" value="${esc(c.ref)}" placeholder="@kanaladi"></div>
-    </div>`).join("");
-  document.getElementById("settings").showModal();
+      <button type="button" class="del" title="Kanalı kaldır" onclick="removeChannelRow(${i})">✕</button>
+    </div>`).join("") || '<div class="empty">Henüz kanal yok.</div>';
 }
-function saveSettings(ev){
+function syncDraft(){
+  draft = draft.map((c,i)=>({...c,
+    label: document.getElementById("cl"+i).value.trim(),
+    ref: document.getElementById("cr"+i).value.trim()}));
+}
+function addChannelRow(){ syncDraft(); draft.push({label:"", ref:"", origRef:null}); renderChanInputs(); document.getElementById("cl"+(draft.length-1)).focus(); }
+function removeChannelRow(i){ syncDraft(); draft.splice(i,1); renderChanInputs(); }
+
+async function saveSettings(ev){
   ev.preventDefault();
-  settings.apiKey = document.getElementById("apiKey").value.trim();
-  settings.clientId = document.getElementById("clientId").value.trim();
-  settings.channels = settings.channels.map((c,i)=>({
-    label: document.getElementById("cl"+i).value.trim() || c.label,
-    ref: document.getElementById("cr"+i).value.trim(),
-    id: null
+  syncDraft();
+  const msg = document.getElementById("saveMsg");
+  const channels = draft.filter(c=>c.label||c.ref).map(c=>({
+    label: c.label || c.ref, ref: c.ref,
+    id: c.ref===c.origRef ? (c.id||null) : null   // handle değiştiyse kanal yeniden bulunur
   }));
+  settings = {
+    apiKey: document.getElementById("apiKey").value.trim(),
+    clientId: document.getElementById("clientId").value.trim(),
+    savedAt: Date.now(),
+    channels
+  };
   persist();
+  const tok = document.getElementById("ghToken").value.trim();
+  try{
+    if (document.getElementById("ghRemember").checked && tok) localStorage.setItem(GH_TOKEN_KEY, tok);
+    else localStorage.removeItem(GH_TOKEN_KEY);
+  }catch(e){}
   document.getElementById("settings").close();
-  refreshAll();
+  await refreshAll();               // kanal kimlikleri burada bulunur ve kaydedilir
+  if (!tok){
+    alertBanner("Ayarlar sadece bu cihaza kaydedildi. Tüm cihazlarda görünmesi için Ayarlar'a GitHub erişim anahtarını girip tekrar kaydedin.");
+    return;
+  }
+  try{
+    await pushConfig(tok);
+    alertBanner("");
+    document.getElementById("banner").innerHTML = `<div class="banner" style="color:var(--good);border-color:rgba(62,207,142,.4);background:rgba(62,207,142,.08)">✓ Ayarlar tüm cihazlar için kaydedildi. Diğer cihazlara 1–2 dakika içinde yansır.</div>`;
+  }catch(e){
+    alertBanner("Bu cihaza kaydedildi ama GitHub'a yazılamadı: "+e.message);
+  }
 }
 
 /* ---------- helpers ---------- */
@@ -396,7 +501,7 @@ async function refreshAll(){
   btn.disabled = false; btn.textContent = "⟳ Yenile";
 }
 
-refreshAll();
+loadRemoteConfig().then(refreshAll);
 </script>
 </body>
 </html>
