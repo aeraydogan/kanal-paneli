@@ -52,7 +52,17 @@ main{max-width:1400px;margin:0 auto;padding:20px}
 .vtitle{font-weight:600;font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--text);text-decoration:none}
 .vtitle:hover{text-decoration:underline}
 .vdate{color:var(--muted);font-size:11px;margin-top:3px}
-.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:12px}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.eng{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.eng-t{font-weight:650;font-size:14px}
+.eng-s{color:var(--muted);font-size:11px;margin-bottom:12px}
+.eng-bar{height:6px;border-radius:99px;background:#3a3f4b;overflow:hidden}
+.eng-bar div{height:100%;background:#5b5ff5;border-radius:99px}
+.eng-row{display:flex;justify-content:space-between;margin-top:10px}
+.eng-n{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.eng-l{color:var(--muted);font-size:11px}
+.eng-foot{color:var(--muted);font-size:11px;margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
+.eng-empty{color:var(--muted);font-size:12px;display:flex;gap:8px;align-items:center;justify-content:space-between}
 .m{background:var(--panel2);border-radius:8px;padding:8px 10px}
 .m .k{color:var(--muted);font-size:11px}
 .m .v{font-size:17px;font-weight:700;font-variant-numeric:tabular-nums}
@@ -374,14 +384,14 @@ async function loadAnalytics(data){
     const start = v.snippet.publishedAt.slice(0,10);
     const u = new URL(ANALYTICS);
     Object.entries({ids:"channel==MINE",startDate:start,endDate:today,
-      metrics:"views,subscribersGained,subscribersLost,averageViewPercentage",filters:"video=="+v.id})
+      metrics:"views,subscribersGained,subscribersLost,averageViewPercentage,averageViewDuration",filters:"video=="+v.id})
       .forEach(([k,val])=>u.searchParams.set(k,val));
     try{
       const r = await fetch(u,{headers:{Authorization:"Bearer "+token}});
       const j = await r.json();
       if (!r.ok) throw new Error(j.error?.message || "HTTP "+r.status);
-      const row = j.rows?.[0] || [0,0,0,null];
-      data.analytics[kind] = {gained:row[1], lost:row[2], avgPct:row[3]};
+      const row = j.rows?.[0] || [0,0,0,null,null];
+      data.analytics[kind] = {gained:row[1], lost:row[2], avgPct:row[3], avgDur:row[4]};
     }catch(e){ data.analytics[kind] = {error:e.message}; }
   }
 }
@@ -426,14 +436,30 @@ function videoBlock(v, kind, an, channelId){
   if (!v) return `<div class="vid">${tag}<div class="empty">Bu türde yayınlanmış video bulunamadı.</div></div>`;
   const s = v.statistics, views=+s.viewCount||0, likes=+s.likeCount||0, comments=+s.commentCount||0;
   const likeRate = views ? likes/views*100 : null;
-  const engage = views ? (likes+comments)/views*100 : null;
-  const engClass = engage==null ? "" : engage>=5 ? "good" : engage<2 ? "warn" : "";
   const url = kind==="short" ? `https://www.youtube.com/shorts/${v.id}` : `https://www.youtube.com/watch?v=${v.id}`;
   const th = v.snippet.thumbnails?.medium?.url || v.snippet.thumbnails?.default?.url || "";
   let subsCell;
   if (an && an.error) subsCell = `<div class="v" title="${esc(an.error)}">!</div><div class="sub">hata</div>`;
-  else if (an) subsCell = `<div class="v good">+${num(an.gained)}</div><div class="sub">−${num(an.lost)} kayıp · izlenme %${an.avgPct!=null?(+an.avgPct).toFixed(0):"—"}</div>`;
+  else if (an) subsCell = `<div class="v good">+${num(an.gained)}</div><div class="sub">−${num(an.lost)} kayıp</div>`;
   else subsCell = `<div class="v">—</div><div class="sub"><button class="small" onclick="connect('${channelId}')">Bağlan</button></div>`;
+
+  // İzleyici etkileşimi: ortalama izlenme yüzdesi (Studio'daki "Ortalama izleme yüzdesi")
+  let engageBlock;
+  if (an && !an.error && an.avgPct!=null){
+    const p = +an.avgPct, fill = Math.min(100, Math.max(0, p));
+    const dur = an.avgDur!=null ? `${Math.floor(an.avgDur/60)}:${String(Math.round(an.avgDur%60)).padStart(2,"0")}` : "—";
+    engageBlock = `
+      <div class="eng-bar"><div style="width:${fill}%"></div></div>
+      <div class="eng-row">
+        <div><div class="eng-n">${pct(p).replace(/,(\d)\d$/,",$1")}</div><div class="eng-l">Ortalama izlenme</div></div>
+        <div style="text-align:right"><div class="eng-n">${p>=100?"döngü":pct(100-p).replace(/,(\d)\d$/,",$1")}</div><div class="eng-l">${p>=100?"tekrar izlenmiş":"İzlenmeyen kısım"}</div></div>
+      </div>
+      <div class="eng-foot">Ortalama izlenme süresi ${dur}</div>`;
+  } else if (an && an.error){
+    engageBlock = `<div class="err">Analytics verisi alınamadı: ${esc(an.error)}</div>`;
+  } else {
+    engageBlock = `<div class="eng-empty">Görmek için kanalı Analytics'e bağlayın <button class="small" onclick="connect('${channelId}')">Bağlan</button></div>`;
+  }
   return `<div class="vid">${tag}
     <div class="vrow">
       <a class="thumb ${kind==='short'?'short':''}" href="${url}" target="_blank" rel="noopener" style="background-image:url('${esc(th)}')"></a>
@@ -444,7 +470,11 @@ function videoBlock(v, kind, an, channelId){
       <div class="m"><div class="k">İzlenme</div><div class="v">${num(views)}</div><div class="sub">${num(comments)} yorum</div></div>
       <div class="m"><div class="k">Beğeni</div><div class="v">${num(likes)}</div><div class="sub">beğeni oranı ${pct(likeRate)}</div></div>
       <div class="m"><div class="k">Kazanılan abone</div>${subsCell}</div>
-      <div class="m"><div class="k">Etkileşim</div><div class="v ${engClass}">${pct(engage)}</div><div class="sub">(beğeni+yorum)/izlenme</div></div>
+    </div>
+    <div class="eng">
+      <div class="eng-t">İzleyici etkileşimi</div>
+      <div class="eng-s">Yayınlanma tarihinden itibaren</div>
+      ${engageBlock}
     </div></div>`;
 }
 function renderCard(d){
@@ -474,13 +504,14 @@ function renderSummary(list){
   const ok = list.filter(Boolean);
   const totalSubs = ok.reduce((a,d)=>a+(+d.ch.statistics.subscriberCount||0),0);
   const totalViews = ok.reduce((a,d)=>a+(+d.ch.statistics.viewCount||0),0);
-  const eng = k => { const v = ok.map(d=>d[k]).filter(Boolean); const vw=v.reduce((a,x)=>a+(+x.statistics.viewCount||0),0);
-    const e=v.reduce((a,x)=>a+(+x.statistics.likeCount||0)+(+x.statistics.commentCount||0),0); return vw? e/vw*100 : null; };
+  // bağlı kanalların son videolarındaki ortalama izlenme yüzdesi
+  const engN = k => ok.map(d=>d.analytics?.[k]?.avgPct).filter(x=>x!=null && !isNaN(x)).length;
+  const eng = k => { const v = ok.map(d=>d.analytics?.[k]?.avgPct).filter(x=>x!=null && !isNaN(x)); return v.length ? v.reduce((a,x)=>a+ +x,0)/v.length : null; };
   document.getElementById("summary").innerHTML = `
     <div class="tile"><div class="k">Toplam abone (${ok.length} kanal)</div><div class="v">${num(totalSubs)}</div></div>
     <div class="tile"><div class="k">Toplam izlenme</div><div class="v">${cf.format(totalViews)}</div></div>
-    <div class="tile"><div class="k">Son uzun videolar · ort. etkileşim</div><div class="v" style="color:var(--long)">${pct(eng("long"))}</div></div>
-    <div class="tile"><div class="k">Son Short'lar · ort. etkileşim</div><div class="v" style="color:var(--short)">${pct(eng("short"))}</div></div>`;
+    <div class="tile"><div class="k">Son uzun videolar · ort. izlenme yüzdesi</div><div class="v" style="color:var(--long)">${pct(eng("long"))}</div><div class="k">${engN("long")} bağlı kanaldan</div></div>
+    <div class="tile"><div class="k">Son Short'lar · ort. izlenme yüzdesi</div><div class="v" style="color:var(--short)">${pct(eng("short"))}</div><div class="k">${engN("short")} bağlı kanaldan</div></div>`;
 }
 
 async function refreshAll(){
