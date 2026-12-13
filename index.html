@@ -244,15 +244,20 @@ async function pushConfig(token){
     throw new Error(r.status===403||r.status===404 ? "GitHub anahtarının kanal-paneli deposuna yazma (Contents: Read and write) izni yok." : (j.message||"GitHub yazma hatası ("+r.status+")"));
   }
 }
+/* Oturum bilgileri bu cihazda (localStorage) "Çıkış"a basılana kadar saklanır.
+   Google erişim anahtarları 1 saatte dolar; dolunca Yenile'ye basıldığında sessizce yenilenir. */
+const SESS = "ytdash.s.";
+function sGet(k){ try{ return localStorage.getItem(SESS+k); }catch(e){ return null; } }
+function sSet(k,v){ try{ localStorage.setItem(SESS+k, v); }catch(e){} }
 function getToken(channelId){
   try{
-    const t = JSON.parse(sessionStorage.getItem("ytdash.tok."+channelId));
-    if (t && t.exp > Date.now()+30000) return t.token;
+    const t = JSON.parse(sGet("tok."+channelId));
+    if (t && t.exp > Date.now()+60000) return t.token;
   }catch(e){}
   return null;
 }
 function setToken(channelId, token, expiresIn){
-  try{ sessionStorage.setItem("ytdash.tok."+channelId, JSON.stringify({token, exp: Date.now()+expiresIn*1000})); }catch(e){}
+  sSet("tok."+channelId, JSON.stringify({token, exp: Date.now()+expiresIn*1000}));
 }
 
 /* ---------- settings dialog ---------- */
@@ -452,6 +457,9 @@ async function loadChannel(c){
     analytics: {}
   };
   await loadAnalytics(data);
+  // Analytics anahtarı dolmuşsa son alınan Analytics verisini göstermeye devam et (günde bir güncellenir)
+  const prev = lastData[id]?.analytics;
+  if (!getToken(id) && prev && (prev.long || prev.short)){ data.analytics = prev; data.anStale = true; }
   lastData[id] = data;
   return data;
 }
@@ -508,9 +516,10 @@ async function loadAnalytics(data){
 }
 
 /* ---------- Ana oturum: paneli sadece kanal sahibi görebilir ---------- */
-const MAIN_KEY = "ytdash.main";
-const ROLE_KEY = "ytdash.role";   // "owner" (kanal sahibi) ya da "viewer" (izinli izleyici)
-function isOwner(){ try{ return sessionStorage.getItem(ROLE_KEY)==="owner"; }catch(e){ return false; } }
+const MAIN_KEY = "main";
+const ROLE_KEY = "role";   // "owner" (kanal sahibi) ya da "viewer" (izinli izleyici)
+function isOwner(){ return sGet(ROLE_KEY)==="owner"; }
+function hasSession(){ const r = sGet(ROLE_KEY); return r==="owner" || r==="viewer"; }
 async function fetchEmail(tok){
   try{
     const r = await fetch("https://www.googleapis.com/oauth2/v3/userinfo",{headers:{Authorization:"Bearer "+tok}});
@@ -520,13 +529,30 @@ async function fetchEmail(tok){
 }
 function mainToken(){
   try{
-    const t = JSON.parse(sessionStorage.getItem(MAIN_KEY));
-    if (t && t.exp > Date.now()+30000) return t.token;
+    const t = JSON.parse(sGet(MAIN_KEY));
+    if (t && t.exp > Date.now()+60000) return t.token;
   }catch(e){}
   return null;
 }
 function clearSession(){
+  try{ Object.keys(localStorage).filter(k=>k.startsWith(SESS)).forEach(k=>localStorage.removeItem(k)); }catch(e){}
   try{ Object.keys(sessionStorage).filter(k=>k.startsWith("ytdash.")).forEach(k=>sessionStorage.removeItem(k)); }catch(e){}
+}
+// son yenilemenin verileri: oturum açıkken sayfa yeniden açılınca hemen gösterilir
+function saveCache(results){ sSet("cache", JSON.stringify({at:Date.now(), results})); }
+function showCached(){
+  let c; try{ c = JSON.parse(sGet("cache")); }catch(e){}
+  if (!c || !Array.isArray(c.results)) return false;
+  document.getElementById("grid").innerHTML = settings.channels.map(cardSkeleton).join("");
+  c.results.forEach((d,i)=>{
+    const ch = settings.channels[i];
+    if (!d || !ch || (ch.id && ch.id!==d.id)) return;
+    ch.id = d.id; lastData[d.id] = d; renderCard(d);
+  });
+  settings.channels.forEach((ch,i)=>{ if (!ch.id || !lastData[ch.id]) renderError(i, ch, "Güncel veri için ⟳ Yenile'ye dokunun."); });
+  renderSummary(settings.channels.map(ch=>lastData[ch.id]||null));
+  document.getElementById("stamp").textContent = "Son yenileme: "+new Date(c.at).toLocaleString("tr-TR",{dateStyle:"short",timeStyle:"short"});
+  return true;
 }
 function signOut(){
   const t = mainToken();
@@ -540,8 +566,9 @@ function signIn(prompt){
   return new Promise((resolve, reject)=>{
     if (!settings.clientId) return reject(new Error("Önce Ayarlar'dan OAuth İstemci Kimliğini girin."));
     if (!window.google?.accounts?.oauth2) return reject(new Error("Google girişi yüklenemedi. İnternet bağlantınızı kontrol edip sayfayı yeniden açın."));
+    const hint = prompt ? "" : (sGet("email")||"");   // sessiz yenilemede aynı hesabı otomatik seç
     const tc = google.accounts.oauth2.initTokenClient({
-      client_id: settings.clientId, scope: SCOPES, prompt,
+      client_id: settings.clientId, scope: SCOPES, prompt, ...(hint ? {hint} : {}),
       callback: async (resp)=>{
         if (resp.error) return reject(new Error("Giriş başarısız: "+resp.error));
         const tok = resp.access_token, exp = +resp.expires_in || 3600;
@@ -550,14 +577,14 @@ function signIn(prompt){
           const r = await fetch(API+"channels?part=id&mine=true",{headers:{Authorization:"Bearer "+tok}});
           const j = await r.json().catch(()=>({}));
           const mine = r.ok ? (j.items||[]).map(i=>i.id) : [];
-          sessionStorage.setItem(MAIN_KEY, JSON.stringify({token:tok, exp:Date.now()+exp*1000}));
+          sSet(MAIN_KEY, JSON.stringify({token:tok, exp:Date.now()+exp*1000}));
           const ids = [];
           for (const c of settings.channels){ try{ ids.push(await resolveChannel(c)); }catch(e){} }
           const owner = !settings.channels.length || mine.some(id=>ids.includes(id));
           let role = owner ? "owner" : null;
+          const email = await fetchEmail(tok);
           if (!owner){
             // kanal sahibi değilse: izinli izleyiciler listesinde mi?
-            const email = await fetchEmail(tok);
             if (email && settings.salt){
               const h = await emailHash(email, settings.salt);
               if ((settings.viewers||[]).some(v=>v.h===h)) role = "viewer";
@@ -567,7 +594,8 @@ function signIn(prompt){
             clearSession(); google.accounts.oauth2.revoke(tok, ()=>{});
             return reject(new Error("Bu Google hesabının panele erişim izni yok. Kanal sahibiyseniz giriş yaparken kendi kanalınızı seçin; değilseniz panel sahibinden sizi izinli izleyicilere eklemesini isteyin."));
           }
-          sessionStorage.setItem(ROLE_KEY, role);
+          sSet(ROLE_KEY, role);
+          if (email) sSet("email", email);
           if (owner) mine.forEach(id=>setToken(id, tok, exp)); // giriş yapılan kanalın Analytics verisi de otomatik gelir
           resolve(tok);
         }catch(e){ clearSession(); reject(e); }
@@ -719,7 +747,7 @@ function renderCard(d){
     <div class="cstats">
       <span>Toplam izlenme <b>${cf.format(+st.viewCount)}</b></span>
       <span>Video <b>${num(+st.videoCount)}</b></span>
-      <span class="auth">${connected?'<span style="color:var(--good)">● Analytics bağlı</span>': !isOwner() ? '' : `<button class="small" onclick="connect('${d.id}')">Analytics'e bağlan</button>`}</span>
+      <span class="auth">${connected?'<span style="color:var(--good)">● Analytics bağlı</span>': !isOwner() ? '' : `<button class="small" onclick="connect('${d.id}')">${d.anStale ? "↻ Analytics'i güncelle" : "Analytics'e bağlan"}</button>`}</span>
     </div>
     ${videoBlock(d.long,"long",d.analytics.long,d.id)}
     ${videoBlock(d.short,"short",d.analytics.short,d.id)}`;
@@ -756,15 +784,25 @@ async function refreshAll(fromUser){
     openSettings(); return;
   }
   if (!mainToken()){
-    // Yenile'ye basıldıysa oturumu sessizce tazele; açılışta ise kilit ekranı göster
-    if (fromUser !== true){ showLock(); return; }
-    try{ await signIn(""); }catch(e){ showLock(e.message); return; }
-  }
-  try{
-    if (!sessionStorage.getItem(ROLE_KEY)){   // önceki sürümden kalan oturum: rol bilinmiyor
-      clearSession(); showLock("Panel güncellendi, lütfen tekrar giriş yapın."); return;
+    if (!hasSession()){
+      if (fromUser !== true){ showLock(); return; }
+      try{ await signIn("select_account"); }catch(e){ showLock(e.message); return; }
+    } else if (fromUser !== true){
+      // oturum açık ama Google anahtarının süresi dolmuş: son verileri göster, Yenile'de sessizce tazele
+      document.getElementById("authBtn").hidden = false;
+      if (!showCached()) document.getElementById("grid").innerHTML = "";
+      alertBanner("Oturumunuz açık. Güncel veriler için ⟳ Yenile'ye dokunun.");
+      return;
+    } else {
+      try{ await signIn(""); }
+      catch(e){
+        if (!hasSession()){ showLock(e.message); return; }   // erişim izni kaldırılmış
+        alertBanner("Oturum yenilenemedi: "+e.message+" ⟳ Yenile'ye tekrar dokunun.");
+        return;
+      }
     }
-  }catch(e){}
+  }
+  if (!hasSession()){ clearSession(); showLock(); return; }
   document.getElementById("authBtn").hidden = false;
   const btn = document.getElementById("refreshBtn");
   btn.disabled = true; btn.textContent = "Yenileniyor…";
@@ -774,6 +812,7 @@ async function refreshAll(fromUser){
     catch(e){ renderError(i,c,e.message); return null; }
   }));
   renderSummary(results);
+  saveCache(results);
   document.getElementById("stamp").textContent = "Son yenileme: "+new Date().toLocaleTimeString("tr-TR");
   btn.disabled = false; btn.textContent = "⟳ Yenile";
 }
