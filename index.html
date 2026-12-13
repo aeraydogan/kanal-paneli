@@ -71,6 +71,7 @@ main{max-width:1400px;margin:0 auto;padding:20px}
 .lock p{color:var(--muted);margin:0 0 16px}
 .lock-i{font-size:34px}
 .lock .err{margin-top:12px}
+.vrow-e{display:flex;justify-content:space-between;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;margin-top:6px;font-size:13px}
 .eng-ref{color:var(--text)}
 .eng-wait{color:var(--warn)}
 .eng-avg{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin-top:8px;background:var(--panel2);border-radius:8px;padding:8px 10px;font-size:12px;color:var(--muted)}
@@ -138,6 +139,15 @@ details.note summary{cursor:pointer}
       Kanal alanına <b>@kullaniciadi</b>, <b>UC...</b> ile başlayan kanal kimliği ya da kanal linki yazabilirsiniz.
     </div>
 
+    <div class="sect">İzinli izleyiciler</div>
+    <p class="hint" style="margin:2px 0 8px">Kanal yöneticisi olmayan bu kişiler paneli görebilir (abone, izlenme, beğeni). Analytics verilerini ve ayarları sadece kanal sahipleri görür.
+      Kişiyi Google Cloud'daki <b>Test users</b> listesine de eklemeyi unutmayın.</p>
+    <div id="viewerList"></div>
+    <div style="display:flex;gap:6px;margin-top:8px">
+      <input id="viewerEmail" type="email" placeholder="ornek@gmail.com" autocomplete="off">
+      <button type="button" onclick="addViewer()">Ekle</button>
+    </div>
+
     <details class="note" id="ghBox">
       <summary><b>GitHub erişim anahtarı</b> — tüm cihazlara kaydetmek için gerekli <span id="ghState"></span></summary>
       <input id="ghToken" type="password" placeholder="github_pat_..." autocomplete="off" style="margin-top:10px">
@@ -163,7 +173,7 @@ const DEFAULT_CHANNELS = [
 const LS_KEY = "ytdash.settings.v1";
 const API = "https://www.googleapis.com/youtube/v3/";
 const ANALYTICS = "https://youtubeanalytics.googleapis.com/v2/reports";
-const SCOPES = "https://www.googleapis.com/auth/yt-analytics.readonly https://www.googleapis.com/auth/youtube.readonly";
+const SCOPES = "openid email https://www.googleapis.com/auth/yt-analytics.readonly https://www.googleapis.com/auth/youtube.readonly";
 
 let settings = loadSettings();
 let lastData = {};   // channelId -> data (for re-render after auth)
@@ -182,7 +192,7 @@ function loadSettings(){
       return s;
     }
   }catch(e){}
-  return { clientId:"", savedAt:0, channels: DEFAULT_CHANNELS.map(c=>({...c})) };
+  return { clientId:"", savedAt:0, salt:"", viewers:[], channels: DEFAULT_CHANNELS.map(c=>({...c})) };
 }
 function persist(){ try{ localStorage.setItem(LS_KEY, JSON.stringify(settings)); }catch(e){} }
 
@@ -199,6 +209,8 @@ async function loadRemoteConfig(){
     settings = {
       clientId: c.clientId || "",
       savedAt: c.savedAt || 0,
+      salt: c.salt || "",
+      viewers: Array.isArray(c.viewers) ? c.viewers : [],
       channels: Array.isArray(c.channels) && c.channels.length ? c.channels : settings.channels
     };
     persist();
@@ -219,6 +231,9 @@ async function pushConfig(token){
     // Burada gizli bilgi yok: İstemci Kimliği Google'a göre gizli değildir, kanal adları zaten herkese açıktır.
     savedAt: settings.savedAt,
     clientId: settings.clientId,
+    // İzinli izleyiciler: e-postalar açık yazılmaz, yalnızca tuzlanmış SHA-256 özeti ve maskeli hali saklanır
+    salt: settings.salt || "",
+    viewers: (settings.viewers||[]).map(v=>({h:v.h, m:v.m})),
     channels: settings.channels.map(c=>({label:c.label, ref:c.ref, id:c.id||null}))
   };
   const r = await fetch(api, {method:"PUT", headers:h, body: JSON.stringify({
@@ -242,9 +257,49 @@ function setToken(channelId, token, expiresIn){
 
 /* ---------- settings dialog ---------- */
 let draft = [];
+let draftViewers = [];
+
+/* ---------- izinli izleyiciler (e-posta yalnızca özet olarak saklanır) ---------- */
+function normEmail(e){
+  e = String(e||"").trim().toLowerCase();
+  const [u, d] = e.split("@");
+  if (d==="gmail.com" || d==="googlemail.com") return u.split("+")[0].replace(/\./g,"")+"@gmail.com"; // Gmail noktaları yok sayar
+  return e;
+}
+function maskEmail(e){ const [u,d] = e.split("@"); return (u.length<=2 ? u[0]+"*" : u.slice(0,2)+"*".repeat(Math.min(6,u.length-2)))+"@"+d; }
+async function emailHash(email, salt){
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(salt+"|"+normEmail(email)));
+  return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,"0")).join("");
+}
+function ensureSalt(){
+  if (!settings.salt){
+    const r = new Uint8Array(16); crypto.getRandomValues(r);
+    settings.salt = [...r].map(b=>b.toString(16).padStart(2,"0")).join("");
+  }
+  return settings.salt;
+}
+function renderViewers(){
+  document.getElementById("viewerList").innerHTML = draftViewers.map((v,i)=>`
+    <div class="vrow-e"><span>👤 ${esc(v.m)}</span><button type="button" class="del small" title="İzni kaldır" onclick="removeViewer(${i})">✕</button></div>`).join("")
+    || '<div class="empty">Henüz izinli kişi yok.</div>';
+}
+async function addViewer(){
+  const inp = document.getElementById("viewerEmail");
+  const e = inp.value.trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)){ inp.focus(); return; }
+  const h = await emailHash(e, ensureSalt());
+  if (!draftViewers.some(v=>v.h===h)) draftViewers.push({h, m:maskEmail(normEmail(e))});
+  inp.value = ""; renderViewers();
+}
+function removeViewer(i){ draftViewers.splice(i,1); renderViewers(); }
+
 function openSettings(){
-  // İlk kurulum dışında ayarlar sadece giriş yapmış kişiye açılır
+  // İlk kurulum dışında ayarlar sadece kanal sahibine açılır
   if (settings.clientId && !mainToken()){ showLock("Ayarları görmek için önce giriş yapın."); return; }
+  if (settings.clientId && !isOwner()){ alertBanner("Ayarları yalnızca kanal sahipleri değiştirebilir."); return; }
+  draftViewers = (settings.viewers||[]).map(v=>({...v}));
+  renderViewers();
+  document.getElementById("viewerEmail").value = "";
   document.getElementById("clientId").value = settings.clientId || "";
   document.getElementById("clientId").type = "password";
   const tok = getGhToken();
@@ -280,9 +335,13 @@ async function saveSettings(ev){
     label: c.label || c.ref, ref: c.ref,
     id: c.ref===c.origRef ? (c.id||null) : null   // handle değiştiyse kanal yeniden bulunur
   }));
+  // Kutuda yazılı kalmış ama "Ekle"ye basılmamış e-postayı da ekle
+  if (document.getElementById("viewerEmail").value.trim()) await addViewer();
   settings = {
     clientId: document.getElementById("clientId").value.trim(),
     savedAt: Date.now(),
+    salt: settings.salt || "",
+    viewers: draftViewers.map(v=>({h:v.h, m:v.m})),
     channels
   };
   persist();
@@ -450,6 +509,15 @@ async function loadAnalytics(data){
 
 /* ---------- Ana oturum: paneli sadece kanal sahibi görebilir ---------- */
 const MAIN_KEY = "ytdash.main";
+const ROLE_KEY = "ytdash.role";   // "owner" (kanal sahibi) ya da "viewer" (izinli izleyici)
+function isOwner(){ try{ return sessionStorage.getItem(ROLE_KEY)==="owner"; }catch(e){ return false; } }
+async function fetchEmail(tok){
+  try{
+    const r = await fetch("https://www.googleapis.com/oauth2/v3/userinfo",{headers:{Authorization:"Bearer "+tok}});
+    const j = await r.json();
+    return r.ok && j.email && j.email_verified!==false ? j.email : null;
+  }catch(e){ return null; }
+}
 function mainToken(){
   try{
     const t = JSON.parse(sessionStorage.getItem(MAIN_KEY));
@@ -478,18 +546,29 @@ function signIn(prompt){
         if (resp.error) return reject(new Error("Giriş başarısız: "+resp.error));
         const tok = resp.access_token, exp = +resp.expires_in || 3600;
         try{
+          // kanalı olmayan hesaplar (izleyiciler) için liste boş döner
           const r = await fetch(API+"channels?part=id&mine=true",{headers:{Authorization:"Bearer "+tok}});
-          const j = await r.json();
-          if (!r.ok) throw new Error(j.error?.message || "HTTP "+r.status);
-          const mine = (j.items||[]).map(i=>i.id);
+          const j = await r.json().catch(()=>({}));
+          const mine = r.ok ? (j.items||[]).map(i=>i.id) : [];
           sessionStorage.setItem(MAIN_KEY, JSON.stringify({token:tok, exp:Date.now()+exp*1000}));
           const ids = [];
           for (const c of settings.channels){ try{ ids.push(await resolveChannel(c)); }catch(e){} }
-          if (settings.channels.length && !mine.some(id=>ids.includes(id))){
-            clearSession(); google.accounts.oauth2.revoke(tok, ()=>{});
-            return reject(new Error("Bu Google hesabı/kanalı panelde kayıtlı kanallardan birine ait değil. Giriş yaparken kendi kanalınızı seçin."));
+          const owner = !settings.channels.length || mine.some(id=>ids.includes(id));
+          let role = owner ? "owner" : null;
+          if (!owner){
+            // kanal sahibi değilse: izinli izleyiciler listesinde mi?
+            const email = await fetchEmail(tok);
+            if (email && settings.salt){
+              const h = await emailHash(email, settings.salt);
+              if ((settings.viewers||[]).some(v=>v.h===h)) role = "viewer";
+            }
           }
-          mine.forEach(id=>setToken(id, tok, exp)); // giriş yapılan kanalın Analytics verisi de otomatik gelir
+          if (!role){
+            clearSession(); google.accounts.oauth2.revoke(tok, ()=>{});
+            return reject(new Error("Bu Google hesabının panele erişim izni yok. Kanal sahibiyseniz giriş yaparken kendi kanalınızı seçin; değilseniz panel sahibinden sizi izinli izleyicilere eklemesini isteyin."));
+          }
+          sessionStorage.setItem(ROLE_KEY, role);
+          if (owner) mine.forEach(id=>setToken(id, tok, exp)); // giriş yapılan kanalın Analytics verisi de otomatik gelir
           resolve(tok);
         }catch(e){ clearSession(); reject(e); }
       },
@@ -570,6 +649,7 @@ function videoBlock(v, kind, an, channelId){
   if (an && an.error) subsCell = `<div class="v" title="${esc(an.error)}">!</div><div class="sub">hata</div>`;
   else if (an && an.noData) subsCell = `<div class="v">—</div><div class="sub">✓ bağlı · veri bekleniyor</div>`;
   else if (an) subsCell = `<div class="v good">+${num(an.gained)}</div><div class="sub">−${num(an.lost)} kayıp</div>`;
+  else if (!isOwner()) subsCell = `<div class="v">—</div><div class="sub">sadece kanal sahibi</div>`;
   else subsCell = `<div class="v">—</div><div class="sub"><button class="small" onclick="connect('${channelId}')">Bağlan</button></div>`;
 
   // İzleyici etkileşimi: ortalama izlenme yüzdesi (Studio'daki "Ortalama izleme yüzdesi")
@@ -602,6 +682,8 @@ function videoBlock(v, kind, an, channelId){
       YouTube bu veriyi yayından 24–48 saat sonra paylaşıyor${hrs<48?` (video ${hrs} saat önce yayınlandı)`:""}. Daha sonra Yenile'ye basın.</span></div>`;
   } else if (an && an.error){
     engageBlock = `<div class="err">Analytics verisi alınamadı: ${esc(an.error)}</div>`;
+  } else if (!isOwner()){
+    engageBlock = `<div class="eng-empty">🔒 Bu veriyi yalnızca kanal sahipleri görebilir.</div>`;
   } else {
     engageBlock = `<div class="eng-empty">Görmek için kanalı Analytics'e bağlayın <button class="small" onclick="connect('${channelId}')">Bağlan</button></div>`;
   }
@@ -637,7 +719,7 @@ function renderCard(d){
     <div class="cstats">
       <span>Toplam izlenme <b>${cf.format(+st.viewCount)}</b></span>
       <span>Video <b>${num(+st.videoCount)}</b></span>
-      <span class="auth">${connected?'<span style="color:var(--good)">● Analytics bağlı</span>':`<button class="small" onclick="connect('${d.id}')">Analytics'e bağlan</button>`}</span>
+      <span class="auth">${connected?'<span style="color:var(--good)">● Analytics bağlı</span>': !isOwner() ? '' : `<button class="small" onclick="connect('${d.id}')">Analytics'e bağlan</button>`}</span>
     </div>
     ${videoBlock(d.long,"long",d.analytics.long,d.id)}
     ${videoBlock(d.short,"short",d.analytics.short,d.id)}`;
@@ -655,7 +737,7 @@ function renderSummary(list){
   const conN = ok.filter(d=>getToken(d.id)).length;   // Analytics'e bağlı kanal sayısı
   const engSub = k => {
     const n = engN(k);
-    if (!conN) return "Analytics'e bağlı kanal yok";
+    if (!conN) return isOwner() ? "Analytics'e bağlı kanal yok" : "🔒 yalnızca kanal sahipleri görür";
     if (!n) return `${conN}/${ok.length} kanal bağlı · YouTube verisi bekleniyor (24–48 sa)`;
     return `${n} kanalın son ${AVG_N} videosundan · ${conN}/${ok.length} kanal bağlı`;
   };
@@ -678,6 +760,11 @@ async function refreshAll(fromUser){
     if (fromUser !== true){ showLock(); return; }
     try{ await signIn(""); }catch(e){ showLock(e.message); return; }
   }
+  try{
+    if (!sessionStorage.getItem(ROLE_KEY)){   // önceki sürümden kalan oturum: rol bilinmiyor
+      clearSession(); showLock("Panel güncellendi, lütfen tekrar giriş yapın."); return;
+    }
+  }catch(e){}
   document.getElementById("authBtn").hidden = false;
   const btn = document.getElementById("refreshBtn");
   btn.disabled = true; btn.textContent = "Yenileniyor…";
