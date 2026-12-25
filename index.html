@@ -56,7 +56,7 @@ main{max-width:1400px;margin:0 auto;padding:20px}
 .vtitle{font-weight:600;font-size:13px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--text);text-decoration:none}
 .vtitle:hover{text-decoration:underline}
 .vdate{color:var(--muted);font-size:11px;margin-top:3px}
-.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}
 .eng{margin-top:10px;border:1px solid var(--line);border-radius:10px;padding:12px 14px}
 .eng-t{font-weight:650;font-size:14px}
 .eng-s{color:var(--muted);font-size:11px;margin-bottom:12px}
@@ -100,7 +100,7 @@ details.note summary{cursor:pointer}
 .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .note{background:var(--panel2);border-radius:10px;padding:10px 12px;color:var(--muted);font-size:12px;margin-top:14px}
 .banner{background:rgba(245,185,66,.1);border:1px solid rgba(245,185,66,.35);color:var(--warn);border-radius:10px;padding:10px 14px;margin-bottom:16px;font-size:13px}
-@media (max-width:520px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}.row3{grid-template-columns:1fr}}
+@media (max-width:520px){.grid{grid-template-columns:1fr}.row3{grid-template-columns:1fr}}
 /* Telefon: kanallar alt alta değil, sekmelerle tek tek gösterilir */
 .tabs{display:none}
 .ttl{display:contents}
@@ -118,7 +118,7 @@ details.note summary{cursor:pointer}
   .tile{padding:10px 12px}
   .tile .k{font-size:11px}
   .tile .v{font-size:21px}
-  .metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .metrics{gap:6px}
   .m{padding:8px}
   .tabs:not([hidden]){display:block;position:sticky;top:60px;z-index:4;background:var(--bg);margin:0 -12px 8px;padding:8px 12px}
   .tabrow{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
@@ -793,8 +793,9 @@ function videoBlock(v, kind, an, channelId){
       <div class="vdate">${fmtDate(v.snippet.publishedAt)} · ${ago(v.snippet.publishedAt)}</div></div>
     </div>
     <div class="metrics">
-      <div class="m"><div class="k">İzlenme</div><div class="v">${num(views)}</div><div class="sub">${num(comments)} yorum</div></div>
+      <div class="m"><div class="k">İzlenme</div><div class="v">${num(views)}</div><div class="sub">yayından beri</div></div>
       <div class="m"><div class="k">Beğeni</div><div class="v">${num(likes)}</div><div class="sub">beğeni oranı ${pct(likeRate)}</div></div>
+      <div class="m"><div class="k">Yorum</div>${s.commentCount==null ? `<div class="v">—</div><div class="sub">yorumlar kapalı</div>` : `<div class="v">${num(comments)}</div><div class="sub">yorum oranı ${pct(views ? comments/views*100 : null)}</div>`}</div>
       <div class="m"><div class="k">Kazanılan abone</div>${subsCell}</div>
     </div>
     <div class="eng">
