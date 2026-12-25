@@ -103,13 +103,15 @@ details.note summary{cursor:pointer}
 @media (max-width:520px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}.row3{grid-template-columns:1fr}}
 /* Telefon: kanallar alt alta değil, sekmelerle tek tek gösterilir */
 .tabs{display:none}
+.ttl{display:contents}
 @media (max-width:820px){
-  header{position:static}
-  .bar{padding:12px;gap:8px}
-  .bar .spacer{display:none}
-  .bar h1{flex:1 0 auto}
-  .bar button{flex:1 0 auto;min-height:44px;padding:8px 11px}
-  .stamp{flex:0 1 auto}
+  /* üst çubuk tek satır ve sabit: Yenile her zaman görünür */
+  .bar{height:60px;padding:0 12px;gap:8px;flex-wrap:nowrap}
+  .bar .spacer,.bar .lbl{display:none}
+  .bar .ttl{display:block;flex:1 1 0;min-width:0}
+  .bar h1{font-size:16px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .stamp{font-size:10px;line-height:12px}
+  .bar button{flex:none;min-width:44px;height:44px;padding:0 12px}
   main{padding:12px}
   .grid{grid-template-columns:minmax(0,1fr)}
   .summary{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:8px}
@@ -118,7 +120,7 @@ details.note summary{cursor:pointer}
   .tile .v{font-size:21px}
   .metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
   .m{padding:8px}
-  .tabs:not([hidden]){display:block;position:sticky;top:0;z-index:4;background:var(--bg);margin:0 -12px 8px;padding:8px 12px}
+  .tabs:not([hidden]){display:block;position:sticky;top:60px;z-index:4;background:var(--bg);margin:0 -12px 8px;padding:8px 12px}
   .tabrow{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
   .tabrow::-webkit-scrollbar{display:none}
   .tabrow button{flex:1 0 auto;min-height:44px;padding:6px 10px;font-size:13px;color:var(--muted);white-space:nowrap}
@@ -135,11 +137,13 @@ details.note summary{cursor:pointer}
 <body>
 <header>
   <div class="bar">
-    <h1><span>▶</span> Kanal Paneli</h1>
-    <div class="spacer"></div>
-    <div class="stamp" id="stamp">Henüz yenilenmedi</div>
-    <button onclick="openSettings()">⚙ Ayarlar</button>
-    <button id="authBtn" hidden onclick="signOut()" title="Oturumu kapat">⎋ Çıkış</button>
+    <div class="ttl">
+      <h1><span>▶</span> Kanal Paneli</h1>
+      <div class="spacer"></div>
+      <div class="stamp" id="stamp">Henüz yenilenmedi</div>
+    </div>
+    <button onclick="openSettings()" title="Ayarlar" aria-label="Ayarlar">⚙<span class="lbl"> Ayarlar</span></button>
+    <button id="authBtn" hidden onclick="signOut()" title="Oturumu kapat" aria-label="Çıkış">⎋<span class="lbl"> Çıkış</span></button>
     <button class="primary" id="refreshBtn" onclick="refreshAll(true)">⟳ Yenile</button>
   </div>
 </header>
@@ -725,7 +729,7 @@ function selectTab(chan, kind){
   const row = document.querySelector("#tabs .tabrow"), b = row?.querySelector(".on");
   if (b) row.scrollLeft = b.offsetLeft - (row.clientWidth - b.offsetWidth)/2;
   // aşağı kaydırılmışken sekme değişirse yeni içeriğin başına dön
-  const top = document.getElementById("grid").getBoundingClientRect().top - document.getElementById("tabs").offsetHeight - 8;
+  const top = document.getElementById("grid").getBoundingClientRect().top - document.getElementById("tabs").offsetHeight - document.querySelector("header").offsetHeight - 8;
   if (top < 0) window.scrollBy(0, top);
 }
 function cardSkeleton(c,i){
